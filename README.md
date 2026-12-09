@@ -22,14 +22,14 @@
   - 工作 & 成果：
     - (1) Release 下 10/10 CTest 通过；100 万条固定种子随机命令与参考模型 0 差异，双轮轨迹哈希与最终状态哈希一致；ASan/UBSan/TSan 各 9/9 通过。
     - (2) 本机 5 轮、每轮 100 万条混合命令：中位吞吐 1.68M commands/s，延迟 P50 311ns、P99 2.06μs、P999 5.10μs；2026-11-27 低负载复测为 2.30M/s、P50 231ns、P99 1.07μs、P999 9.19μs。
-    - (3) 同一 SHM 序号区间直接回测、导出后磁盘回测与原始事件流哈希一致；项目一行情发布器联调 7/7、项目二 OMS 网关联调 7/7 通过。
+    - (3) 同一 SHM 序号区间直接回测、导出后磁盘回测与原始事件流哈希一致；market_data_feed 行情发布器联调 7/7、oms 网关联调 7/7 通过。
 
 ## 1. 架构总览
 
 ```
 输入载体                         确定性内核                         输出
 ┌─────────────────────┐   ┌───────────────────────────┐   ┌─────────────────────┐
-│ 项目一 SHM journal   │──▶│ ShmReplaySource            │   │ events.log          │
+│ market_data_feed SHM │──▶│ ShmReplaySource            │   │ events.log          │
 │ shm_export / 实时录盘│──▶│ DiskReplaySource           │   │ orders.csv          │
 └─────────────────────┘   └─────────────┬─────────────┘   │ trades.csv          │
                                         ▼                 │ equity.csv          │
@@ -257,10 +257,10 @@ python3 analysis/analyze.py --input-dir out --initial-cash 100000000
 | ASan | 9/9 通过（并发 SHM 覆盖场景包含在内） |
 | UBSan | 9/9 通过 |
 | TSan | 9/9 通过（包含并发 SHM 覆盖/越界测试） |
-| 项目一行情发布器 | 7/7 通过：项目一 SHM 发布、项目三只读回放与导出路径可用 |
-| 项目二 OMS 网关 | 7/7 通过：Accepted/部分成交/全成/撤单/IOC 余量撤销映射正确 |
+| market_data_feed 发布器 | 7/7 通过：market_data_feed SHM 发布、matching_engine 只读回放与导出路径可用 |
+| oms 网关 | 7/7 通过：Accepted/部分成交/全成/撤单/IOC 余量撤销映射正确 |
 
-联调适配器不包含在本仓库：项目一发布器位于 `market_data_feed`，项目二网关位于 `oms`。本仓库核心测试不依赖外部柜台或产品运行时。
+联调适配器不包含在本仓库：行情发布器位于 `market_data_feed`，订单网关位于 `oms`。本仓库核心测试不依赖外部柜台或产品运行时。
 
 ### 4.5 测量口径与边界
 
@@ -279,34 +279,34 @@ ctest --test-dir build/release --output-on-failure
 ./build/release/sim_benchmark --commands 1000000 --rounds 5 --output build/release/benchmark.json
 ```
 
-## 5. 与项目一/二的关系
+## 5. 与 market_data_feed / oms 的关系
 
 三个项目共享同一条可验证交易链路，但各自保持独立构建和职责边界：
 
 ```text
-项目一：行情接入 / 归一化 / 分发 / 录盘
-   ├─→ 项目三：共享内存或磁盘行情回放 → 策略 → 撮合/成交/回测分析
-   └─→ 项目二：风险计算所需的标准化行情
-项目二：策略订单 → 实时风控 → OMS → 撮合网关 → 项目三
-项目三：Accepted/Trade/Canceled → ExecutionReport → 项目二 OMS/账务
+market_data_feed：行情接入 / 归一化 / 分发 / 录盘
+   ├─→ matching_engine：共享内存或磁盘行情回放 → 策略 → 撮合/成交/回测分析
+   └─→ oms：风险计算所需的标准化行情
+oms：策略订单 → 实时风控 → OMS → 撮合网关 → matching_engine
+matching_engine：Accepted/Trade/Canceled → ExecutionReport → oms 账务
 ```
 
-- 本项目核心库不链接项目一/二，独立 CMake 与 CTest 可完成核心标准测试。
-- 项目一通过可选 SHM publisher 发布归一化 `MarketEvent`；本项目通过 `ShmReplaySource` 只读消费，不修改项目一生产游标。
-- `shm_export` 属于三项目公共数据工具：输入来自项目一共享内存，输出标准事件日志供项目三磁盘回放。
-- 项目二通过可选撮合网关把订单/撤单意图映射到本项目，并把接受、成交、撤单事实映射为带稳定 `report_id` 的 `ExecutionReport`；项目二仍是 OMS、风控、幂等和预留的唯一权威。
-- 本项目不发起任何外部报单，也不重复实现项目二的风控与 OMS 状态。
+- 本项目核心库不链接 market_data_feed/oms，独立 CMake 与 CTest 可完成核心标准测试。
+- market_data_feed 通过可选 SHM publisher 发布归一化 `MarketEvent`；本项目通过 `ShmReplaySource` 只读消费，不修改 market_data_feed 生产游标。
+- `shm_export` 属于三项目公共数据工具：输入来自 market_data_feed 共享内存，输出标准事件日志供 matching_engine 磁盘回放。
+- oms 通过可选撮合网关把订单/撤单意图映射到本项目，并把接受、成交、撤单事实映射为带稳定 `report_id` 的 `ExecutionReport`；oms 仍是订单管理、风控、幂等和预留的唯一权威。
+- 本项目不发起任何外部报单，也不重复实现 oms 的风控与订单管理状态。
 
 ## 6. 边界与未实现
 
 明确暂不支持的能力边界：
 
 - **订单类型**：不实现 FOK/AON、改单、止损/跟踪止损、冰山单、竞价和复杂撮合算法。
-- **账户与保证金**：首版单账户、净仓位，不实现多账户、跨品种组合保证金、今昨仓和项目二生产级风控。
+- **账户与保证金**：首版单账户、净仓位，不实现多账户、跨品种组合保证金、今昨仓和 oms 生产级风控。
 - **行情真实性**：QuoteReplay 只是可重复的近似回测；没有逐笔成交时默认关闭被动成交，不能据此宣称真实排队位置或收益真实性。
 - **并发模型**：首版由单一调度写者修改订单簿与账务；不支持多线程同时修改同一订单簿。
 - **共享内存生命周期**：单写者、多个独立只读游标；挂载、扩容和销毁由外部控制面负责，回测读者不隐式创建或清理生产共享区。
-- **外部接入**：不含真实交易所柜台、真实历史行情样本和项目一/二源码；联调适配器在各自仓库中维护。
+- **外部接入**：不含真实交易所柜台、真实历史行情样本和 market_data_feed/oms 源码；联调适配器在各自仓库中维护。
 - **性能边界**：基准为单标的、单线程、特定订单混合；不含磁盘回放吞吐、Python 分析耗时和网络延迟。
 - **长稳验收**：未执行 24 小时/72 小时长稳、内存泄漏与多标的规模压测。
-- **构建选项**：`SIM_BUILD_INTEGRATION` 为预留开关，当前默认 OFF 且不参与默认构建；跨项目联调需在项目一/二仓库中启用对应目标。
+- **构建选项**：`SIM_BUILD_INTEGRATION` 为预留开关，当前默认 OFF 且不参与默认构建；跨项目联调需在 market_data_feed/oms 仓库中启用对应目标。
