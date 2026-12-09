@@ -29,12 +29,12 @@
 ```
 输入载体                         确定性内核                         输出
 ┌─────────────────────┐   ┌───────────────────────────┐   ┌─────────────────────┐
-│ market_data_feed SHM │──▶│ ShmReplaySource            │   │ events.log          │
-│ shm_export / 实时录盘│──▶│ DiskReplaySource           │   │ orders.csv          │
+│ market_data_feed SHM │──▶│ ShmReplaySource          │   │ events.log          │
+│ shm_export / 实时录盘│──▶│ DiskReplaySource           │   │ orders.csv         │
 └─────────────────────┘   └─────────────┬─────────────┘   │ trades.csv          │
                                         ▼                 │ equity.csv          │
 ┌─────────────────────┐   ┌───────────────────────────┐   │ summary.json        │
-│ maker / taker 策略   │──▶│ DeterministicScheduler     │──▶│ trace_hash          │
+│ maker / taker 策略   │──▶│ DeterministicScheduler     │──▶│ trace_hash         │
 │ 订单 / 撤单 / 行情    │   │ 单写者 + 固定 tie-break     │   │ book/ledger hash    │
 └─────────────────────┘   └───────┬───────────┬───────┘   └──────────┬──────────┘
                                   ▼           ▼                      ▼
